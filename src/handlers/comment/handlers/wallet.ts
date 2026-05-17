@@ -80,14 +80,28 @@ function registerWalletWithVerification(context: Context, body: string, address:
   }
 }
 
+const RPC_ENDPOINTS = [
+  "https://rpc-bot.ubq.fi/v1/mainnet",
+  "https://eth.llamarpc.com",
+  "https://rpc.ankr.com/eth",
+  "https://cloudflare-eth.com",
+];
+
 export async function resolveAddress(ensName: string): Promise<string | null> {
   // Gets the Ethereum address associated with an ENS (Ethereum Name Service) name
-  // Explicitly set provider to Ethereum mainnet
-  const provider = new ethers.providers.JsonRpcProvider(`https://rpc-bot.ubq.fi/v1/mainnet`); // mainnet required for ENS
-  const address = await provider.resolveName(ensName).catch((err) => {
-    console.trace({ err });
-    return null;
-  });
-
-  return address;
+  for (const rpcUrl of RPC_ENDPOINTS) {
+    try {
+      const provider = new ethers.providers.JsonRpcProvider(rpcUrl);
+      const address = await provider.resolveName(ensName).catch((err) => {
+        console.trace({ err, rpcUrl });
+        return null;
+      });
+      if (address) {
+        return address;
+      }
+    } catch (e) {
+      console.trace({ rpcUrl, error: e });
+    }
+  }
+  return null;
 }
