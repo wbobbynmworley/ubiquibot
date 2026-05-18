@@ -33,7 +33,13 @@ export async function registerWallet(context: Context, body: string) {
     context.logger.info("Trying to resolve address from ENS name", { ensName });
     address = await resolveAddress(ensName);
     if (!address) {
-      throw context.logger.fatal("Resolving address from ENS name failed", { ensName });
+      context.logger.error(
+        `Failed to resolve ENS name "${ensName}". The RPC endpoint may be temporarily unavailable. Please try again later or provide your wallet address directly.`
+      );
+      return context.logger.info(
+        `Skipping wallet registration because ENS resolution failed. Try providing your Ethereum address directly.`,
+        { ensName }
+      );
     }
     context.logger.ok("Resolved address from ENS name", { ensName, address });
   }
@@ -83,11 +89,31 @@ function registerWalletWithVerification(context: Context, body: string, address:
 export async function resolveAddress(ensName: string): Promise<string | null> {
   // Gets the Ethereum address associated with an ENS (Ethereum Name Service) name
   // Explicitly set provider to Ethereum mainnet
-  const provider = new ethers.providers.JsonRpcProvider(`https://rpc-bot.ubq.fi/v1/mainnet`); // mainnet required for ENS
-  const address = await provider.resolveName(ensName).catch((err) => {
-    console.trace({ err });
-    return null;
-  });
+  const rpcUrls = [
+    `https://rpc-bot.ubq.fi/v1/mainnet`,
+    `https://eth.llamarpc.com`,
+    `https://cloudflare-eth.com`,
+  ];
+  let lastError: Error | null = null;
 
-  return address;
+  for (const rpcUrl of rpcUrls) {
+    try {
+      const provider = new ethers.providers.JsonRpcProvider(rpcUrl);
+      const timeoutPromise = new Promise<null>((_, reject) => {
+        setTimeout(() => reject(new Error("RPC timeout")), 5000);
+      });
+      const resolvePromise = provider.resolveName(ensName);
+      const address = await Promise.race([resolvePromise, timeoutPromise]);
+      if (address) {
+        return address;
+      }
+    } catch (err) {
+      lastError = err as Error;
+      // Try next RPC
+    }
+  }
+
+  // All RPCs failed
+  console.trace({ err: lastError, ensName });
+  return null;
 }
