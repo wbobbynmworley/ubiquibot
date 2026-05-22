@@ -1,4 +1,3 @@
-import axios from "axios";
 import { HTMLElement, parse } from "node-html-parser";
 import { getAllPullRequests, addAssignees } from "../../helpers/issue";
 import { Context } from "../../types/context";
@@ -12,9 +11,9 @@ export async function checkPullRequests(context: Context) {
     return logger.debug(`No pull requests found at this time`);
   }
 
-  // Loop through the pull requests and assign them to their respective issues if needed
+  // Loop through the pull requests and assign them to their issues if needed
   for (const pull of pulls) {
-    const linkedIssue = await getLinkedIssues({
+    const linkedIssue = await getLinkedIssues(context, {
       owner: payload.repository.owner.login,
       repository: payload.repository.name,
       pull: pull.number,
@@ -60,18 +59,41 @@ export async function checkPullRequests(context: Context) {
   return logger.debug(`Checking pull requests done!`);
 }
 
-export async function getLinkedIssues({ owner, repository, pull }: GetLinkedParams) {
-  const { data } = await axios.get(`https://github.com/${owner}/${repository}/pull/${pull}`);
-  const dom = parse(data);
-  const devForm = dom.querySelector("[data-target='create-branch.developmentForm']") as HTMLElement;
-  const linkedIssues = devForm.querySelectorAll(".my-1");
+export async function getLinkedIssues(context: Context, { owner, repository, pull }: GetLinkedParams) {
+  // Use Octokit REST API instead of axios (which has no auth for private repos)
+  // Use the Issues API which returns the PR body with linked issues
+  try {
+    const response = await context.octokit.rest.issues.get({
+      owner,
+      repo: repository,
+      issue_number: pull,
+    });
 
-  if (linkedIssues.length === 0) {
+    const body = response.data.body || "";
+    const dom = parse(body);
+
+    // Look for issue references in the format #123 or full URLs in the body
+    const linkedIssueMatch = body.match(/#(\d+)/);
+    if (linkedIssueMatch) {
+      const issueNum = linkedIssueMatch[1];
+      return `https://github.com/${owner}/${repository}/issues/${issueNum}`;
+    }
+
+    // Also try parsing as HTML (for Development section)
+    const devForm = dom.querySelector("[data-target='create-branch.developmentForm']") as HTMLElement;
+    if (devForm) {
+      const linkedIssues = devForm.querySelectorAll(".my-1");
+      if (linkedIssues.length > 0) {
+        const issueUrl = linkedIssues[0].querySelector("a")?.attrs?.href || null;
+        return issueUrl;
+      }
+    }
+
+    return null;
+  } catch (err) {
+    context.logger.debug(`Failed to get linked issues for PR #${pull}`, err);
     return null;
   }
-
-  const issueUrl = linkedIssues[0].querySelector("a")?.attrs?.href || null;
-  return issueUrl;
 }
 
 export async function getPullByNumber(context: Context, pull: number) {
@@ -89,6 +111,7 @@ export async function getPullByNumber(context: Context, pull: number) {
     return;
   }
 }
+
 // Get issues by issue number
 export async function getIssueByNumber(context: Context, issueNumber: number) {
   const payload = context.payload;
@@ -104,6 +127,7 @@ export async function getIssueByNumber(context: Context, issueNumber: number) {
     return;
   }
 }
+
 export interface GetLinkedParams {
   owner: string;
   repository: string;
